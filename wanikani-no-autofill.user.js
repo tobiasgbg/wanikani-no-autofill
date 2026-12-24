@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WaniKani Disable Password Manager Autofill
 // @namespace    https://github.com/tobiasgbg/wanikani-no-autofill
-// @version      1.0.0
+// @version      1.1.0
 // @description  Prevents password managers (Enpass, 1Password, Bitwarden, LastPass, Dashlane, etc.) and browser autofill from treating WaniKani's quiz answer input as a login/password field.
 // @author       tobiasgbg
 // @license      MIT
@@ -16,12 +16,13 @@
     'use strict';
 
     const STYLE_ID = 'wk-no-autofill-style';
+    const QUIZ_ATTR = 'data-wk-no-autofill-quiz';
     const QUIZ_INPUT_SELECTOR = '.quiz-input__input, #user-response';
 
     const IGNORE_ATTRIBUTES = {
-        name: 'wk-quiz-answer',
+        name: 'q',
         role: 'searchbox',
-        autocomplete: 'off',
+        autocomplete: 'one-time-code',
         'aria-autocomplete': 'none',
         autocorrect: 'off',
         autocapitalize: 'none',
@@ -36,22 +37,50 @@
         'data-keeper-ignore': 'true',
     };
 
+    function isQuizPath() {
+        const path = window.location.pathname;
+        return (
+            path.startsWith('/subjects/review') ||
+            path.startsWith('/subjects/extra_study') ||
+            path.startsWith('/subject-lessons/') ||
+            /^\/recent-mistakes\/.*quiz/.test(path)
+        );
+    }
+
+    function syncQuizAttribute() {
+        if (isQuizPath()) {
+            document.documentElement.setAttribute(QUIZ_ATTR, 'true');
+        } else {
+            document.documentElement.removeAttribute(QUIZ_ATTR);
+        }
+    }
+
     function injectStyles() {
         if (document.getElementById(STYLE_ID) || !document.head) return;
 
         const style = document.createElement('style');
         style.id = STYLE_ID;
         style.textContent = `
-            /* Hide inline password manager icons injected inside the WaniKani quiz input container */
-            .quiz-input__input-container [id*="enpass" i],
-            .quiz-input__input-container [class*="enpass" i],
-            .quiz-input__input-container [data-enpass],
-            .quiz-input__input-container enpass-icon,
-            .quiz-input__input-container com-1password-button,
-            .quiz-input__input-container [data-lastpass-icon-root],
-            .quiz-input__input-container protonpass-control {
+            /* Hide inline password manager icons and popups on WaniKani quiz pages only */
+            html[${QUIZ_ATTR}="true"] .quiz-input__input-container [id*="enpass" i],
+            html[${QUIZ_ATTR}="true"] .quiz-input__input-container [class*="enpass" i],
+            html[${QUIZ_ATTR}="true"] .quiz-input__input-container [data-enpass],
+            html[${QUIZ_ATTR}="true"] .quiz-input__input-container enpass-icon,
+            html[${QUIZ_ATTR}="true"] .quiz-input__input-container com-1password-button,
+            html[${QUIZ_ATTR}="true"] .quiz-input__input-container [data-lastpass-icon-root],
+            html[${QUIZ_ATTR}="true"] .quiz-input__input-container protonpass-control,
+            html[${QUIZ_ATTR}="true"] [id*="enpass" i],
+            html[${QUIZ_ATTR}="true"] [class*="enpass" i],
+            html[${QUIZ_ATTR}="true"] [data-enpass],
+            html[${QUIZ_ATTR}="true"] [data-enpass-root],
+            html[${QUIZ_ATTR}="true"] enpass-autofill,
+            html[${QUIZ_ATTR}="true"] enpass-popup,
+            html[${QUIZ_ATTR}="true"] enpass-icon,
+            html[${QUIZ_ATTR}="true"] iframe[src*="enpass" i],
+            html[${QUIZ_ATTR}="true"] iframe[id*="enpass" i] {
                 display: none !important;
                 visibility: hidden !important;
+                opacity: 0 !important;
                 pointer-events: none !important;
             }
         `;
@@ -59,6 +88,7 @@
     }
 
     function neutralizeQuizInput() {
+        syncQuizAttribute();
         injectStyles();
 
         const inputs = document.querySelectorAll(QUIZ_INPUT_SELECTOR);
@@ -109,6 +139,7 @@
     }
 
     function watchAndNeutralize() {
+        syncQuizAttribute();
         if (neutralizeQuizInput()) {
             stopObserver();
             return;
