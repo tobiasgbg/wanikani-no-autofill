@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WaniKani Disable Password Manager Autofill
 // @namespace    https://github.com/tobiasgbg/wanikani-no-autofill
-// @version      1.1.0
+// @version      1.2.0
 // @description  Prevents password managers (Enpass, 1Password, Bitwarden, LastPass, Dashlane, etc.) and browser autofill from treating WaniKani's quiz answer input as a login/password field.
 // @author       tobiasgbg
 // @license      MIT
@@ -17,6 +17,7 @@
 
     const STYLE_ID = 'wk-no-autofill-style';
     const QUIZ_ATTR = 'data-wk-no-autofill-quiz';
+    const HIDDEN_ATTR = 'data-wk-no-autofill-hidden';
     const QUIZ_INPUT_SELECTOR = '.quiz-input__input, #user-response';
 
     const IGNORE_ATTRIBUTES = {
@@ -61,7 +62,7 @@
         const style = document.createElement('style');
         style.id = STYLE_ID;
         style.textContent = `
-            /* Hide inline password manager icons and popups on WaniKani quiz pages only */
+            /* Hide inline password manager icons, extension iframes, and popups on WaniKani quiz pages only */
             html[${QUIZ_ATTR}="true"] .quiz-input__input-container [id*="enpass" i],
             html[${QUIZ_ATTR}="true"] .quiz-input__input-container [class*="enpass" i],
             html[${QUIZ_ATTR}="true"] .quiz-input__input-container [data-enpass],
@@ -76,8 +77,13 @@
             html[${QUIZ_ATTR}="true"] enpass-autofill,
             html[${QUIZ_ATTR}="true"] enpass-popup,
             html[${QUIZ_ATTR}="true"] enpass-icon,
+            html[${QUIZ_ATTR}="true"] iframe[src*="kmcfomidfpdkfieipokbalgegidffkal"],
+            html[${QUIZ_ATTR}="true"] iframe[src^="chrome-extension://"],
+            html[${QUIZ_ATTR}="true"] iframe[src^="moz-extension://"],
+            html[${QUIZ_ATTR}="true"] iframe[src^="safari-web-extension://"],
             html[${QUIZ_ATTR}="true"] iframe[src*="enpass" i],
-            html[${QUIZ_ATTR}="true"] iframe[id*="enpass" i] {
+            html[${QUIZ_ATTR}="true"] iframe[id*="enpass" i],
+            html[${QUIZ_ATTR}="true"] [${HIDDEN_ATTR}="true"] {
                 display: none !important;
                 visibility: hidden !important;
                 opacity: 0 !important;
@@ -87,9 +93,47 @@
         document.head.appendChild(style);
     }
 
+    function isPasswordManagerPopupHost(node) {
+        if (!(node instanceof HTMLElement)) return false;
+        if (node.id && node.id.startsWith('wk-')) return false;
+
+        if (node.shadowRoot) {
+            if (
+                node.shadowRoot.querySelector(
+                    '.vault-header, [class*="enpass" i], [id*="enpass" i], iframe[src^="chrome-extension://"]'
+                )
+            ) {
+                return true;
+            }
+        }
+
+        if (
+            node.matches(
+                'iframe[src^="chrome-extension://"], iframe[src^="moz-extension://"], iframe[src^="safari-web-extension://"]'
+            )
+        ) {
+            return true;
+        }
+
+        return false;
+    }
+
+    function hideInjectedPopups() {
+        if (!isQuizPath()) return;
+        const roots = [document.documentElement, document.body].filter(Boolean);
+        for (const root of roots) {
+            for (const child of root.children) {
+                if (isPasswordManagerPopupHost(child)) {
+                    child.setAttribute(HIDDEN_ATTR, 'true');
+                }
+            }
+        }
+    }
+
     function neutralizeQuizInput() {
         syncQuizAttribute();
         injectStyles();
+        hideInjectedPopups();
 
         const inputs = document.querySelectorAll(QUIZ_INPUT_SELECTOR);
         if (!inputs.length) return false;
@@ -124,43 +168,46 @@
         return true;
     }
 
-    let observer = null;
-    let observerTimer = null;
+    let popupObserver = null;
 
-    function stopObserver() {
-        if (observer) {
-            observer.disconnect();
-            observer = null;
+    function startPopupObserver() {
+        if (popupObserver) {
+            popupObserver.disconnect();
+            popupObserver = null;
         }
-        if (observerTimer) {
-            clearTimeout(observerTimer);
-            observerTimer = null;
-        }
-    }
+        if (!isQuizPath()) return;
 
-    function watchAndNeutralize() {
-        syncQuizAttribute();
-        if (neutralizeQuizInput()) {
-            stopObserver();
-            return;
-        }
-
-        if (!document.body) return;
-
-        stopObserver();
-        observer = new MutationObserver(() => {
-            if (neutralizeQuizInput()) {
-                stopObserver();
+        popupObserver = new MutationObserver((mutations) => {
+            if (!isQuizPath()) {
+                popupObserver?.disconnect();
+                popupObserver = null;
+                return;
+            }
+            for (const mutation of mutations) {
+                for (const node of mutation.addedNodes) {
+                    if (isPasswordManagerPopupHost(node)) {
+                        node.setAttribute(HIDDEN_ATTR, 'true');
+                    }
+                }
             }
         });
-        observer.observe(document.body, { childList: true, subtree: true });
-        observerTimer = setTimeout(stopObserver, 4000);
+
+        popupObserver.observe(document.documentElement, { childList: true });
+        if (document.body) {
+            popupObserver.observe(document.body, { childList: true });
+        }
     }
 
-    watchAndNeutralize();
+    function initPage() {
+        syncQuizAttribute();
+        neutralizeQuizInput();
+        startPopupObserver();
+    }
 
-    document.addEventListener('turbo:load', watchAndNeutralize);
-    document.addEventListener('turbo:frame-load', watchAndNeutralize);
+    initPage();
+
+    document.addEventListener('turbo:load', initPage);
+    document.addEventListener('turbo:frame-load', initPage);
     window.addEventListener('willShowNextQuestion', () => {
         neutralizeQuizInput();
         window.requestAnimationFrame(neutralizeQuizInput);
