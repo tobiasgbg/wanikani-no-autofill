@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WaniKani Disable Password Manager Autofill
 // @namespace    https://github.com/tobiasgbg/wanikani-no-autofill
-// @version      1.2.0
+// @version      1.3.0
 // @description  Prevents password managers (Enpass, 1Password, Bitwarden, LastPass, Dashlane, etc.) and browser autofill from treating WaniKani's quiz answer input as a login/password field.
 // @author       tobiasgbg
 // @license      MIT
@@ -74,6 +74,9 @@
             html[${QUIZ_ATTR}="true"] [class*="enpass" i],
             html[${QUIZ_ATTR}="true"] [data-enpass],
             html[${QUIZ_ATTR}="true"] [data-enpass-root],
+            html[${QUIZ_ATTR}="true"] enpass-inline-button,
+            html[${QUIZ_ATTR}="true"] enpass-inline-menu,
+            html[${QUIZ_ATTR}="true"] enpass-inline-menu:popover-open,
             html[${QUIZ_ATTR}="true"] enpass-autofill,
             html[${QUIZ_ATTR}="true"] enpass-popup,
             html[${QUIZ_ATTR}="true"] enpass-icon,
@@ -83,19 +86,37 @@
             html[${QUIZ_ATTR}="true"] iframe[src^="safari-web-extension://"],
             html[${QUIZ_ATTR}="true"] iframe[src*="enpass" i],
             html[${QUIZ_ATTR}="true"] iframe[id*="enpass" i],
-            html[${QUIZ_ATTR}="true"] [${HIDDEN_ATTR}="true"] {
+            html[${QUIZ_ATTR}="true"] [${HIDDEN_ATTR}="true"],
+            html[${QUIZ_ATTR}="true"] [${HIDDEN_ATTR}="true"]:popover-open {
                 display: none !important;
                 visibility: hidden !important;
                 opacity: 0 !important;
                 pointer-events: none !important;
+                width: 0 !important;
+                height: 0 !important;
             }
         `;
         document.head.appendChild(style);
     }
 
+    const PM_TAG_PREFIXES = [
+        'ENPASS-',
+        'COM-1PASSWORD-',
+        'PROTONPASS-',
+        'BITWARDEN-',
+        'DASHLANE-',
+        'LASTPASS-',
+        'KEEPER-',
+    ];
+
     function isPasswordManagerPopupHost(node) {
         if (!(node instanceof HTMLElement)) return false;
         if (node.id && node.id.startsWith('wk-')) return false;
+
+        const tag = node.tagName || '';
+        if (PM_TAG_PREFIXES.some((prefix) => tag.startsWith(prefix))) {
+            return true;
+        }
 
         if (node.shadowRoot) {
             if (
@@ -118,13 +139,40 @@
         return false;
     }
 
+    function suppressPopupNode(node) {
+        node.setAttribute(HIDDEN_ATTR, 'true');
+
+        if (typeof node.hidePopover === 'function') {
+            try {
+                if (node.matches(':popover-open')) {
+                    node.hidePopover();
+                }
+            } catch {
+                // Ignore if popover is not open or unsupported
+            }
+
+            if (!node.dataset.wkNoAutofillPopoverBound) {
+                node.dataset.wkNoAutofillPopoverBound = 'true';
+                node.addEventListener('toggle', (event) => {
+                    if (event.newState === 'open' && isQuizPath()) {
+                        try {
+                            node.hidePopover();
+                        } catch {
+                            // Ignore errors
+                        }
+                    }
+                });
+            }
+        }
+    }
+
     function hideInjectedPopups() {
         if (!isQuizPath()) return;
         const roots = [document.documentElement, document.body].filter(Boolean);
         for (const root of roots) {
             for (const child of root.children) {
                 if (isPasswordManagerPopupHost(child)) {
-                    child.setAttribute(HIDDEN_ATTR, 'true');
+                    suppressPopupNode(child);
                 }
             }
         }
@@ -186,7 +234,7 @@
             for (const mutation of mutations) {
                 for (const node of mutation.addedNodes) {
                     if (isPasswordManagerPopupHost(node)) {
-                        node.setAttribute(HIDDEN_ATTR, 'true');
+                        suppressPopupNode(node);
                     }
                 }
             }
